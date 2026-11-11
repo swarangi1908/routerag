@@ -1,0 +1,5 @@
+# E5: incremental update against full rebuild, 10 MB slice only (Should; first to cut).
+experiments:
+  e5:
+    full_rebuild: true
+    full_rebuild_repeats: 1

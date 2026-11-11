@@ -1,0 +1,101 @@
+# Everything held constant across experiments. Experiment settings live in
+# configs/e1.yaml ... e5.yaml, which are layered on top of this file.
+# Week-1 decisions are marked DECIDE.
+
+seed: 0
+
+paths:
+  data_dir: data
+  index_dir: indexes                  # graph stores; Qdrant storage is bind-mounted here too
+  results_dir: results                # one folder per run ID, never edited by hand
+  model_dir: models
+
+compute:                              # P0.11-P0.13: fill in; used by `ragrouter scale-gate`
+  gpu: ""                             # e.g. "NVIDIA L4 24 GB"
+  gpu_hours_remaining: 200            # DECIDE
+  gate_fraction: 0.33                 # skip a build projected above this share of what remains
+
+llm:                                  # the one shared vLLM server
+  base_url: http://localhost:8000/v1
+  model: Qwen/Qwen2.5-7B-Instruct     # DECIDE: one open 7-8B instruct model, ~32k context
+  api_key: EMPTY
+  timeout_s: 600
+
+generation:                           # P0.3: frozen generation settings, same for both routes
+  temperature: 0.0
+  max_tokens: {single: 64, multi: 64, global: 400, default: 400}   # by question type
+  max_context_chars: 60000            # cap on context in the prompt (P3.12)
+
+judge:                                # DECIDE: leave empty to reuse `llm`; a different or
+  base_url: ""                        # larger model avoids the generator judging itself
+  model: ""
+
+embedding:                            # shared by both pipelines and the learned router
+  model: BAAI/bge-small-en-v1.5       # 384 dimensions, reads at most 512 tokens
+  device: cpu
+  batch_size: 64
+  threads: 1
+
+chunking:                             # DECIDE; shared chunker, token-based, <= 512 with title
+  chunk_tokens: 384
+  overlap_tokens: 48
+
+vector:
+  url: http://localhost:6333
+  collection_prefix: slice
+  storage_root: indexes/qdrant        # Qdrant storage dir as seen from this process
+  top_k: 5                            # DECIDE
+  upsert_batch: 256
+  hnsw: {m: 16, ef_construct: 100, ef_search: 128}   # one fixed config, never tuned
+
+graph:                                # LightRAG
+  mode: hybrid                        # DECIDE: local + global; `mix` also pulls vector chunks
+  workers: 16                         # parallel LLM calls; match to vLLM
+  insert_batch: 50                    # documents per checkpointed batch
+  llm_max_tokens: 3000
+  init_kwargs:                        # passed to LightRAG(...); names are for lightrag-hku 1.4.x
+    entity_extract_max_gleaning: 1
+  query_kwargs:                       # passed to QueryParam(...)
+    top_k: 40
+    max_total_tokens: 12000
+
+cost:                                 # P0.8: one fixed dollar rate; rates from `ragrouter bench-llm`
+  gpu_usd_per_hour: 1.0
+  prefill_tps: 5000
+  decode_tps: 50
+
+data:
+  slices_mb: [10, 30, 100]            # 500 only if the week-3 gate allows: add it here
+  reference_slice_mb: 100             # DECIDE: slice for router labels, E2 and E4
+  wikipedia_dump: 20231101.en
+  n_nq: 1000                          # upper bounds; prepare shrinks them until all gold
+  n_hotpot: 1000                      # documents fit the smallest slice (P1.7)
+  nq_window_tokens: 800
+  gold_budget: 0.9                    # share of the smallest slice gold documents may take
+  splits: {train: 0.6, val: 0.2, test: 0.2}
+  n_global: 100
+  update_base_mb: 10
+  update_fractions: [0.01, 0.05, 0.10]
+  n_update_questions: 20
+  workloads:
+    "80_15_5": {single: 0.80, multi: 0.15, global: 0.05}
+    "50_30_20": {single: 0.50, multi: 0.30, global: 0.20}
+  workload_size: 200
+
+router:
+  f1_threshold: 0.5                   # DECIDE (P6.2): success = F1 >= this, or gold answer contained
+  entity_counter: spacy               # spacy (en_core_web_sm) | regex
+  threshold: auto                     # auto = chosen on validation; or a number in (0, 1)
+  f1_tolerance: 0.05                  # auto: cheapest threshold within 5% of always-graph F1
+  heuristic: {min_entities: 2, long_words: 16, min_structure: 1}   # start values, tuned on validation
+
+service:
+  url: ""                             # empty = harness calls the service in-process;
+  max_concurrency: 256                # set to http://host:8080 to load-test the API over HTTP
+  timeout_s: 300
+
+slo:                                  # P5.10: maximum sustainable QPS is the highest load with
+  p99_s: 10.0                         # p99 under this limit and
+  max_error_rate: 0.01                # under 1% errors
+
+repeats: 3

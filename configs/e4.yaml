@@ -1,0 +1,10 @@
+# E4: routing policies under two workloads (Must).
+experiments:
+  e4:
+    policies: [always_vector, always_graph, heuristic, learned, oracle, random]
+    threshold_sweep: [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95]
+    online: true
+    clients: 8                        # one fixed client count
+    warmup_s: 60
+    duration_s: 180
+    bootstrap: 1000

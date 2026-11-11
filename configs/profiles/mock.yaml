@@ -1,0 +1,10 @@
+# Offline dry run: simulated pipelines, fake LLM, synthetic data. Numbers mean nothing.
+mock: true
+paths: {data_dir: data_mock, index_dir: indexes_mock, results_dir: results_mock, model_dir: models_mock}
+router: {entity_counter: regex}
+data: {slices_mb: [10, 30, 100]}
+repeats: 2
+experiments:
+  e2: {clients: [1, 8], warmup_s: 0.2, duration_s: 1.0, open_loop_rates: [20, 200]}
+  e3: {bootstrap: 200}
+  e4: {clients: 8, warmup_s: 0.2, duration_s: 1.0, bootstrap: 200}

@@ -1,0 +1,15 @@
+# Walking skeleton (P0.9): a 1 MB toy corpus through both pipelines, the API and EM/F1.
+#   ragrouter --profile toy prepare && ragrouter --profile toy e1 && ragrouter --profile toy smoke
+paths: {data_dir: data_toy, index_dir: indexes_toy, results_dir: results_toy, model_dir: models_toy}
+vector: {collection_prefix: toy}
+data:
+  slices_mb: [1]
+  reference_slice_mb: 1
+  n_nq: 20
+  n_hotpot: 20
+  n_multihop: 20                      # only these questions' articles, not the whole news corpus
+  n_global: 10
+  update_base_mb: 1
+repeats: 1
+experiments:
+  e1: {vector_repeats: 1, graph_repeats: 1}

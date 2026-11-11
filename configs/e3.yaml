@@ -1,0 +1,5 @@
+# E3: quality and cost by query type (Must). Also produces the router's label table (P6.1).
+experiments:
+  e3:
+    concurrency: 16
+    bootstrap: 1000

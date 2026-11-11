@@ -1,0 +1,9 @@
+# E2: serving scalability (Must, reduced).
+experiments:
+  e2:
+    policies: [always_vector, always_graph, learned]
+    workload: "80_15_5"
+    clients: [1, 8, 32]               # stretch: add 64 and 128
+    warmup_s: 60                      # excluded from measurements
+    duration_s: 180
+    open_loop_rates: [0.5, 1, 2, 4, 8]   # stretch: queries/s for `e2 --open-loop`

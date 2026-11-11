@@ -1,0 +1,43 @@
+# vLLM, Qdrant and the query API (P0.5). Not yet run: written without Docker or a GPU.
+#   docker compose up -d qdrant vllm      # enough for the experiments, which call the service in-process
+#   docker compose up -d                  # also the HTTP API, for load tests over HTTP
+# No Docker on the cluster? Run scripts by hand: ragrouter/serving/start_vllm.sh, the qdrant
+# binary with QDRANT__STORAGE__STORAGE_PATH=indexes/qdrant, and uvicorn ragrouter.serving.app:app.
+services:
+  vllm:
+    image: vllm/vllm-openai:latest          # pin a version tag in week 1
+    command: ["--model", "${MODEL:-Qwen/Qwen2.5-7B-Instruct}", "--max-model-len", "32768",
+              "--gpu-memory-utilization", "0.90", "--seed", "0"]
+    ports: ["8000:8000"]
+    ipc: host
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+
+  qdrant:
+    image: qdrant/qdrant:latest             # pin a version tag in week 1
+    ports: ["6333:6333"]
+    volumes:
+      - ./indexes/qdrant:/qdrant/storage    # bind mount, so index size can be measured from the host
+
+  app:
+    build: .
+    depends_on: [vllm, qdrant]
+    ports: ["8080:8080"]
+    environment:
+      RAGROUTER_SLICE: ${SLICE:-100MB}
+      RAGROUTER_PROFILE: ${PROFILE:-}
+      RAGROUTER_SET: "llm.base_url=http://vllm:8000/v1;vector.url=http://qdrant:6333"
+    volumes:
+      - ./configs:/app/configs
+      - ./data:/app/data
+      - ./indexes:/app/indexes
+      - ./models:/app/models
+      - ./results:/app/results
+    # Inside the compose network the other services are reached by name, not localhost.
+    command: ["uvicorn", "ragrouter.serving.app:app", "--host", "0.0.0.0", "--port", "8080"]

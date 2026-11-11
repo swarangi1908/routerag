@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ragrouter"
+version = "0.2.0"
+description = "Cost-aware routing between Vector RAG and GraphRAG (ECE 750, Project Idea #3)"
+requires-python = ">=3.10"
+dynamic = ["dependencies"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+ragas = ["ragas>=0.2,<0.3", "langchain-openai"]
+
+[project.scripts]
+ragrouter = "ragrouter.cli:main"
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.packages.find]
+include = ["ragrouter*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

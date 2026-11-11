@@ -1,0 +1,7 @@
+# E1: indexing scalability against corpus size (Should tier).
+experiments:
+  e1:
+    vector_repeats: 3                 # at every size
+    graph_repeats: 3                  # at the smallest size, built from empty
+    graph_mode: incremental           # incremental: grow 10 -> 30 -> 100 MB, record cumulative cost
+                                      # from_empty:  build each larger slice once from empty
