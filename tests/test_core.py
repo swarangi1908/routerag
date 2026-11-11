@@ -227,3 +227,21 @@ def test_max_sustainable():
               {"clients": 64, "qps": 13, "p99": 6.0, "error_rate": 0.0, "n": 9}]
     assert max_sustainable(levels, slo)["clients"] == 8
     assert max_sustainable(levels, {"p99_s": 0.1, "max_error_rate": 0.01}) is None
+
+
+# ---- corpus slices (P1.6, P1.7)
+def test_slice_checks():
+    from ragrouter.data.prepare import check_slices
+    from ragrouter.types import Doc
+
+    docs = [Doc(f"d{i}", "t", "x") for i in range(6)]
+    good = [Query("q", "?", ["a"], "single", "nq", gold_doc_ids=["d0", "d1"])]
+    check_slices({10: docs[:3], 30: docs[:5], 100: docs}, good)
+    with pytest.raises(SystemExit, match="strict subset"):
+        check_slices({10: docs[:3], 30: docs[1:5]}, good)
+    with pytest.raises(SystemExit, match="strict subset"):
+        check_slices({10: docs[:3], 30: docs[:3]}, good)
+    with pytest.raises(SystemExit, match="not in the 10 MB slice"):
+        check_slices({10: docs[:3], 30: docs}, [Query("q", "?", ["a"], "multi", "hotpotqa", gold_doc_ids=["d0", "d4"])])
+    with pytest.raises(SystemExit, match="no gold documents"):
+        check_slices({10: docs[:3], 30: docs}, [Query("q", "?", ["a"], "single", "nq")])

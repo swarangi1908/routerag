@@ -9,6 +9,7 @@ Data (Phase 1)
 Setup checks
   bench-llm             raw vLLM throughput at 1/8/32/64 requests, and the cost model's token rates
   smoke                 a few questions through both routes, to eyeball answers and scores
+  integration-test      50 mixed questions through every policy; fails unless every record is complete
   validate-log FILE     check a records.jsonl against the log schema
 
 Experiments
@@ -23,6 +24,7 @@ Experiments
   e2                    serving scalability
   e5                    incremental update against full rebuild
   plots                 regenerate every figure from the results folders
+  gpu-hours             total GPU time used so far, added up from the results folders
 
 --profile toy   1 MB walking skeleton against the real services.
 --profile mock  everything simulated and offline; numbers are meaningless.
@@ -65,6 +67,44 @@ async def smoke(cfg: dict, slice_mb, n: int) -> None:
     await svc.close()
 
 
+async def integration_test(cfg: dict, slice_mb, n: int = 50) -> None:
+    """P4.10: n mixed questions through each policy; every request must return an answer
+    and a complete, valid log record."""
+    from .config import finish_run, new_run
+    from .data.io import load_queries, read_jsonl, sample_mix
+    from .records import validate
+    from .router.policies import model_paths
+    from .serving.service import build_service
+
+    slice_ = reference_slice(cfg, slice_mb)
+    names = ["always_vector", "always_graph", "heuristic"]
+    if model_paths(cfg)[0].exists():
+        names += ["learned", "random"]
+    else:
+        print("no trained router yet: testing the static and heuristic policies only")
+    queries = sample_mix(load_queries(cfg, "test"), {"single": 0.5, "multi": 0.3, "global": 0.2}, n, cfg.get("seed", 0))
+    run_dir = new_run(cfg, f"integration-{slice_}")
+    svc = await build_service(cfg, slice_, names, run_dir.name, run_dir / "records.jsonl")
+    summary, failures = {}, []
+    for name in names:
+        recs = await asyncio.gather(*(svc.query(q.question, name, q.qid, q.qtype) for q in queries))
+        bad = [r for r in recs if r["error"] or not r["answer"]]
+        failures += [f"{name}/{r['qid']}: {r['error'] or 'empty answer'}" for r in bad]
+        summary[name] = {"n": len(recs), "failed": len(bad),
+                         "pct_graph": 100 * sum(r["route"] == "graph" for r in recs) / len(recs)}
+        print(f"  {name:14s} {len(recs) - len(bad)}/{len(recs)} ok, {summary[name]['pct_graph']:.0f}% to graph")
+    await svc.close()
+    logged = read_jsonl(run_dir / "records.jsonl")
+    for r in logged:
+        validate(r)
+    if len(logged) != len(names) * len(queries):
+        failures.append(f"expected {len(names) * len(queries)} log records, found {len(logged)}")
+    finish_run(run_dir, {"slice": slice_, "policies": summary, "failures": failures})
+    if failures:
+        raise SystemExit("integration test FAILED:\n  " + "\n  ".join(failures[:20]))
+    print("integration test passed")
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="ragrouter", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -87,8 +127,10 @@ def main(argv=None) -> None:
             else:
                 p.add_argument(f)
 
-    for name in ("prepare", "gen-global", "freeze-global", "gen-update-questions", "bench-llm", "scale-gate", "plots"):
+    for name in ("prepare", "gen-global", "freeze-global", "gen-update-questions", "bench-llm", "scale-gate", "plots",
+                 "gpu-hours"):
         cmd(name)
+    cmd("integration-test", "--slice", "-n")
     cmd("smoke", "--slice", "-n")
     cmd("validate-log", positional="file")
     cmd("e1", "--slices", "--pipelines", "--resume", "--workers")
@@ -132,6 +174,12 @@ def main(argv=None) -> None:
         print("Paste cost_model's two rates under `cost:` in configs/base.yaml.")
     elif a.cmd == "smoke":
         asyncio.run(smoke(cfg, a.slice, a.n or 2))
+    elif a.cmd == "integration-test":
+        asyncio.run(integration_test(cfg, a.slice, a.n or 50))
+    elif a.cmd == "gpu-hours":
+        from .analysis.usage import gpu_hours
+
+        show(gpu_hours(cfg))
     elif a.cmd == "validate-log":
         from .data.io import read_jsonl
         from .records import validate

@@ -4,6 +4,12 @@ One record is written for every request, by the API and by every experiment.
 `prompt_tokens` / `completion_tokens` are the answer-generation call; the
 `extra_*` fields are any other LLM calls the route made (LightRAG's query-time
 keyword extraction), so the graph route's hidden cost is visible per query.
+
+The question is embedded at most once per request. When the policy needs the
+embedding (the learned router) the service computes it up front and reports it
+as `embed_s`, outside `router_s` and `retrieval_s`; otherwise the vector route
+embeds inside retrieval and the time is part of `retrieval_s`. `total_s` always
+includes it, so compare policies on `total_s`.
 """
 from __future__ import annotations
 

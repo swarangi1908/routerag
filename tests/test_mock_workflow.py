@@ -60,6 +60,10 @@ def test_full_workflow_in_mock_mode(tmp_path):
     assert set(router["leave_one_dataset_out"]) == {"global", "hotpotqa", "nq"}
     assert json.loads((tmp_path / "models_mock/heuristic.json").read_text()) == router["heuristic"]["params"]
 
+    run("integration-test")
+    it, _ = summary("integration-100MB")
+    assert it["failures"] == [] and set(it["policies"]) == {"always_vector", "always_graph", "heuristic", "learned", "random"}
+
     run("e4")
     e4, e4_dir = summary("e4-100MB")
     for name in ("80_15_5", "50_30_20"):
@@ -101,5 +105,11 @@ def test_full_workflow_in_mock_mode(tmp_path):
     state = json.loads((tmp_path / "indexes_mock/graph/10MB/mock_state.json").read_text())
     assert not any(i.startswith("u") for i in state["doc_ids"])
 
+    from ragrouter.analysis.usage import gpu_hours
+    from ragrouter.config import load_config
+
+    used = gpu_hours(load_config(CONFIGS, "mock"))["total"]
+    assert used["indexing_h"] > 0 and used["serving_est_h"] > 0 and used["load_window_h"] > 0
+    run("gpu-hours")
     run("plots")
     assert len(list((tmp_path / "results_mock/plots").glob("*.png"))) == 5

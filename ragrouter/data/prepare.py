@@ -27,6 +27,14 @@ from .io import assign_splits, data_dir, update_file, write_jsonl
 
 MB = 1_000_000
 
+# P1.1: the raw data is streamed from the Hugging Face Hub rather than stored. For a fully
+# reproducible package, pin each dataset to a commit with load_dataset(..., revision=...)
+# and record the revisions here; the checksums in data_info.json cover everything derived.
+DATASETS = {"nq": "google-research-datasets/natural_questions (validation)",
+            "hotpotqa": "hotpotqa/hotpot_qa, distractor (validation)",
+            "multihop_rag": "yixuantt/MultiHopRAG (MultiHopRAG + corpus)",
+            "wikipedia": "wikimedia/wikipedia"}
+
 
 def _id(prefix: str, title: str) -> str:
     return f"{prefix}-{hashlib.sha1(title.encode()).hexdigest()[:12]}"
@@ -93,17 +101,22 @@ def load_multihop_rag(seed: int, n: int | None):
     qs = load_dataset("yixuantt/MultiHopRAG", "MultiHopRAG", split="train").shuffle(seed=seed)
     corpus = {a["title"]: Doc(_id("mh", a["title"]), a["title"], a["body"], "multihop_rag")
               for a in load_dataset("yixuantt/MultiHopRAG", "corpus", split="train")}
-    queries, needed = [], set()
+    queries, needed, dropped = [], set(), 0
     for ex in qs:
         if ex["question_type"] == "null_query":
             continue
-        titles = sorted({e["title"] for e in ex["evidence_list"]} & set(corpus))
+        titles = sorted({e["title"] for e in ex["evidence_list"]})
+        if not titles or any(t not in corpus for t in titles):
+            dropped += 1  # P1.4: keep a question only if every gold document is found
+            continue
         needed |= set(titles)
         queries.append(Query(f"mh-{len(queries)}", ex["query"], [ex["answer"]], "multi", "multihop_rag",
                              gold_doc_ids=[corpus[t].doc_id for t in titles], meta={"type": ex["question_type"]}))
         if n and len(queries) >= n:
             break
     docs = list(corpus.values()) if n is None else [corpus[t] for t in sorted(needed)]
+    if dropped:
+        print(f"MultiHop-RAG: dropped {dropped} questions whose evidence articles are not all in its corpus")
     return queries, docs
 
 
@@ -126,24 +139,45 @@ def take(stream, nbytes: int) -> list[Doc]:
 
 
 # --------------------------------------------------------------------------- slices (P1.5 - P1.8)
-def manifest(path: Path, docs: list[Doc]) -> dict:
+def sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
+    return h.hexdigest()
+
+
+def check_slices(slices: dict[int, list[Doc]], queries: list[Query]) -> None:
+    """P1.6 / P1.7, enforced: each smaller slice is a strict subset of the next, and every
+    question's gold documents are in every slice (so every question is answerable at every size)."""
+    sizes = sorted(slices)
+    ids = {mb: {d.doc_id for d in slices[mb]} for mb in sizes}
+    for small, big in zip(sizes, sizes[1:]):
+        if not ids[small] < ids[big]:
+            raise SystemExit(f"slice {small} MB is not a strict subset of slice {big} MB")
+    for q in queries:
+        if not q.gold_doc_ids:
+            raise SystemExit(f"question {q.qid} has no gold documents")
+        missing = [g for g in q.gold_doc_ids if g not in ids[sizes[0]]]
+        if missing:
+            raise SystemExit(f"gold documents {missing} of question {q.qid} are not in the {sizes[0]} MB slice")
+
+
+def manifest(path: Path, docs: list[Doc]) -> dict:
     by_source: dict[str, int] = {}
     for d in docs:
         by_source[d.source] = by_source.get(d.source, 0) + 1
     return {"file": path.name, "bytes": _bytes(docs), "documents": len(docs),
             "tokens_estimate": _bytes(docs) // 4,  # ~4 bytes per token for English text
-            "documents_by_source": by_source, "sha256": h.hexdigest()}
+            "documents_by_source": by_source, "sha256": sha256(path)}
 
 
-def write_slices(cfg: dict, required: list[Doc], filler: list[Doc]) -> dict:
+def write_slices(cfg: dict, required: list[Doc], filler: list[Doc], queries: list[Query]) -> dict:
     out, manifests = data_dir(cfg), {}
     need = _bytes(required)
-    for mb in sorted(cfg["data"]["slices_mb"]):
-        docs = required + take(iter(filler), mb * MB - need)
+    slices = {mb: required + take(iter(filler), mb * MB - need) for mb in sorted(cfg["data"]["slices_mb"])}
+    check_slices(slices, queries)
+    for mb, docs in slices.items():
         # Deterministic order that mixes gold and filler and does not depend on the slice size.
         docs.sort(key=lambda d: hashlib.sha1(d.doc_id.encode()).hexdigest())
         path = out / f"slice_{slice_name(mb)}.jsonl"
@@ -185,10 +219,17 @@ def prepare(cfg: dict) -> dict:
     held_out = take(wiki, int(max(d["update_fractions"]) * base_bytes))  # never enters any slice
     filler += take(wiki, max(d["slices_mb"]) * MB - _bytes(required) - _bytes(filler))
 
-    manifests = write_slices(cfg, required, filler)
+    manifests = write_slices(cfg, required, filler, queries)
+    in_slices = {doc.doc_id for doc in required + filler}
+    assert not in_slices & {doc.doc_id for doc in held_out}, "update documents overlap a slice"
+    files = [out / "queries.jsonl"]
     for frac in d["update_fractions"]:  # P1.11; nested: 1% is a prefix of 5% is a prefix of 10%
         write_jsonl(update_file(cfg, frac), take(iter(held_out), int(frac * base_bytes)))
+        files.append(update_file(cfg, frac))
     write_jsonl(out / "queries.jsonl", queries)
+    for source in sorted({q.source for q in queries}):  # P1.2: one JSONL per dataset as well
+        files.append(out / f"questions_{source}.jsonl")
+        write_jsonl(files[-1], [q for q in queries if q.source == source])
 
     counts: dict[str, dict[str, int]] = {}
     for q in queries:
@@ -197,7 +238,8 @@ def prepare(cfg: dict) -> dict:
     info = {"questions": counts, "required_documents": len(required), "required_mb": round(_bytes(required) / MB, 2),
             "requested": {"n_nq": d["n_nq"], "n_hotpot": d["n_hotpot"]},
             "kept": {"n_nq": len(nq), "n_hotpot": len(hp), "n_multihop": len(mh_queries)},
-            "slices": manifests, "update_base": slice_name(d["update_base_mb"]),
+            "slices": manifests, "checksums": {f.name: sha256(f) for f in files},
+            "dataset_sources": DATASETS, "update_base": slice_name(d["update_base_mb"]),
             "update_fractions": d["update_fractions"]}
     (out / "data_info.json").write_text(json.dumps(info, indent=2))
     (out / "DATA_CARD.md").write_text(data_card(cfg, info))

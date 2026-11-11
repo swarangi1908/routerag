@@ -79,11 +79,16 @@ ragrouter e1 --slices 10,30,100   # grows the graph 10 -> 30 -> 100 MB, cumulati
 ragrouter e3                      # both routes, every question, reference slice: H1, H2 and the label table
 ragrouter judge-export            # blinded pairs for the hand validation of the judge (P5.5)
 ragrouter train-router            # labels; heuristic tuned and learned router selected on validation
+ragrouter integration-test        # 50 mixed questions through every policy; all records must be complete (P4.10)
 ragrouter e4                      # six policies x two workloads, offline and under load: H3
 ragrouter e2                      # 1, 8, 32 clients; three policies
 ragrouter e5                      # 10 MB: +1/5/10% incremental against full rebuild
 ragrouter plots
+ragrouter gpu-hours               # GPU time used so far, for the report appendix (P8.9)
 ```
+
+`scripts/reproduce_small.sh` reruns all of the above on the 10 MB slice only, in separate
+folders: the small-scale target of the reproducibility package (P8.8).
 
 Stretch items are flags or config: `e1 --workers 1,2,4,8`, `e2 --clients 64,128`,
 `e2 --open-loop`, `e2 --slice 10`, `e3 --slice 500 --splits test` then `e4 --slice 500`
@@ -156,6 +161,11 @@ These are mine; each is worth a line in the methodology, and each is easy to cha
   where always-graph is near saturation.
 - **Load tests over HTTP.** By default the harness calls the query service in-process. Set
   `service.url` to test the FastAPI app; then restart the app yourself between runs.
+
+- **Raw data is not stored.** Datasets are streamed from the Hugging Face Hub, so P1.1's
+  "raw files with checksums" is covered only for what `prepare` derives (`data_info.json`
+  holds checksums of the slices, question files and update sets). Pin each dataset with
+  `revision=` in `data/prepare.py` once it works, so a rerun reads identical data.
 
 ## Not in the code
 
